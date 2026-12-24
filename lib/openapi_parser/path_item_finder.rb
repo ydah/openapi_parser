@@ -1,7 +1,19 @@
 class OpenAPIParser::PathItemFinder
+  # A node of the tree of paths split by "/". `entries` are the paths that end at the node.
+  PathNode = Struct.new(:literals, :templates, :entries) do
+    def self.build
+      new({}, {}, [])
+    end
+  end
+  PathEntry = Struct.new(:index, :path, :segments)
+  private_constant :PathNode, :PathEntry
+
   # @param [OpenAPIParser::Schemas::Paths] paths
   def initialize(paths)
     @paths = paths
+    # Holds only the path strings: expanding $ref replaces the path items later.
+    @path_tree = build_path_tree(paths.path.keys)
+    @segment_regexps = {}
   end
 
   # find operation object and if not exist return nil
@@ -39,31 +51,10 @@ class OpenAPIParser::PathItemFinder
   end
 
   def parse_path_parameters(schema_path, request_path, parameter_styles = {})
-    parameters = path_parameters(schema_path)
-    return nil if parameters.empty?
+    regexp = segment_regexp(schema_path, parameter_styles)
+    return nil unless regexp
 
-    # If there are regex special characters in the path, the regex will
-    # be too permissive, so escape the non-parameter parts.
-    components = []
-    label_segment = false
-    unprocessed = schema_path.dup
-    parameters.each do |parameter|
-      parts = unprocessed.partition(parameter)
-      components << Regexp.escape(parts[0]) unless parts[0] == ''
-      name = param_name(parameter)
-      if parameter_styles[name] == 'label'
-        components << "(?<#{name}>\\..*)"
-        label_segment = true
-      else
-        components << "(?<#{name}>.+)"
-      end
-      unprocessed = parts[2]
-    end
-    components << Regexp.escape(unprocessed) unless unprocessed == ''
-
-    regex = components.join('')
-    regex = "\\A#{regex}\\z" if label_segment
-    matches = request_path.match(regex)
+    matches = request_path.match(regexp)
     return nil unless matches
 
     # Match up the captured names with the captured values as a hash
@@ -71,6 +62,66 @@ class OpenAPIParser::PathItemFinder
   end
 
   private
+    # @return [Regexp, nil] nil when the schema path has no parameters
+    def segment_regexp(schema_path, parameter_styles)
+      key = [schema_path, parameter_styles]
+      @segment_regexps.fetch(key) { @segment_regexps[key] = build_segment_regexp(schema_path, parameter_styles) }
+    end
+
+    def build_segment_regexp(schema_path, parameter_styles)
+      parameters = path_parameters(schema_path)
+      return nil if parameters.empty?
+
+      # If there are regex special characters in the path, the regex will
+      # be too permissive, so escape the non-parameter parts.
+      components = []
+      label_segment = false
+      unprocessed = schema_path.dup
+      parameters.each do |parameter|
+        parts = unprocessed.partition(parameter)
+        components << Regexp.escape(parts[0]) unless parts[0] == ''
+        name = param_name(parameter)
+        if parameter_styles[name] == 'label'
+          components << "(?<#{name}>\\..*)"
+          label_segment = true
+        else
+          components << "(?<#{name}>.+)"
+        end
+        unprocessed = parts[2]
+      end
+      components << Regexp.escape(unprocessed) unless unprocessed == ''
+
+      regex = components.join('')
+      regex = "\\A#{regex}\\z" if label_segment
+      Regexp.new(regex)
+    end
+
+    # @param [Array<String>] paths
+    # @return [PathNode]
+    def build_path_tree(paths)
+      root = PathNode.build
+      paths.each_with_index do |path, index|
+        segments = path.split('/')
+        node = segments.reduce(root) do |parent, segment|
+          children = path_parameters(segment).empty? ? parent.literals : parent.templates
+          children[segment] ||= PathNode.build
+        end
+        node.entries << PathEntry.new(index, path, segments)
+      end
+      root
+    end
+
+    # The paths whose literal segments equal the request's, in document order.
+    # A templated segment is not checked here.
+    # @param [Array<String>] request_segments
+    # @return [Array<PathEntry>]
+    def candidate_paths(request_segments)
+      nodes = request_segments.reduce([@path_tree]) do |parents, segment|
+        parents.flat_map { |node| [node.literals[segment], *node.templates.values].compact }
+      end
+      nodes.flat_map(&:entries).sort_by(&:index)
+    end
+
     def path_parameters(schema_path)
       # OAS3 follows a RFC6570 subset for URL templates
       # https://swagger.io/docs/specification/serialization/#uri-templates
@@ -115,6 +166,7 @@ class OpenAPIParser::PathItemFinder
     def extract_params(splitted_request_path, splitted_schema_path, parameter_styles)
       splitted_request_path.zip(splitted_schema_path).reduce({}) do |result, zip_item|
         request_path_item, schema_path_item = zip_item
+        next result if schema_path_item == request_path_item && !schema_path_item.include?('{')
 
         params = parse_path_parameters(schema_path_item, request_path_item, parameter_styles)
         if params
@@ -136,18 +188,14 @@ class OpenAPIParser::PathItemFinder
     def matching_paths_with_params(request_path, http_method)
       splitted_request_path = request_path.split('/')
 
-      @paths.path.reduce([]) do |result, item|
-        path, path_item = item
-        splitted_schema_path = path.split('/')
-
-        next result unless splitted_schema_path.size == splitted_request_path.size
-
+      candidate_paths(splitted_request_path).reduce([]) do |result, entry|
+        path_item = @paths.path[entry.path]
         operation = path_item.operation(http_method)
         next result unless operation
 
         parameter_styles = path_parameter_styles(path_item, operation)
-        extracted_params = extract_params(splitted_request_path, splitted_schema_path, parameter_styles)
-        result << [path, extracted_params] if extracted_params
+        extracted_params = extract_params(splitted_request_path, entry.segments, parameter_styles)
+        result << [entry.path, extracted_params] if extracted_params
         result
       end
     end

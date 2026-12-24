@@ -110,6 +110,38 @@ RSpec.describe OpenAPIParser::PathItemFinder do
       expect(subject.operation_object(:blah, '/pets')).to eq(nil)
     end
 
+    context 'when several paths match' do
+      let(:root) do
+        operation = {'responses' => {'200' => {'description' => 'OK'}}}
+        OpenAPIParser.parse({
+          'openapi' => '3.0.3',
+          'paths' => {
+            '/users/{a}/{b}' => {'get' => operation},
+            '/users/{id}/edit' => {'get' => operation},
+            '/{kind}/{id}/edit' => {'get' => operation, 'post' => operation},
+            '/users/1/{action}' => {'get' => operation},
+          },
+        }, strict_reference_validation: true)
+      end
+
+      it 'prefers the path with the fewest parameters, then the first one in the document' do
+        result = subject.operation_object(:get, '/users/1/edit')
+        expect(result.original_path).to eq('/users/{id}/edit')
+        expect(result.path_params).to eq({'id' => '1'})
+      end
+
+      it 'skips a path without the method' do
+        result = subject.operation_object(:post, '/users/1/edit')
+        expect(result.original_path).to eq('/{kind}/{id}/edit')
+        expect(result.path_params).to eq({'kind' => 'users', 'id' => '1'})
+      end
+
+      it 'does not match a path with another number of segments' do
+        expect(subject.operation_object(:get, '/users/1')).to be_nil
+        expect(subject.operation_object(:get, '/users/1/edit/2')).to be_nil
+      end
+    end
+
     context 'with adjacent path parameters' do
       let(:openapi_version) { '3.1.1' }
       let(:name_parameter) { {'name' => 'name', 'in' => 'path', 'required' => true, 'schema' => {'type' => 'string'}} }
