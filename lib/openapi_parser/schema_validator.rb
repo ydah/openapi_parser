@@ -17,6 +17,7 @@ require_relative 'schema_validator/if_then_else_validator'
 require_relative 'schema_validator/nil_validator'
 require_relative 'schema_validator/type_mismatch_validator'
 require_relative 'schema_validator/unspecified_type_validator'
+require_relative 'schema_validator/compiled_schemas'
 
 class OpenAPIParser::SchemaValidator
   # validate value by schema
@@ -80,6 +81,11 @@ class OpenAPIParser::SchemaValidator
   # execute validate data
   # @return [Object] coerced or original params
   def validate_data
+    if @schema
+      result = @schema.root.compiled_schemas(@coerce_value).validate(@value, @schema, self)
+      return result unless CompiledSchemas::INVALID.equal?(result)
+    end
+
     coerced, err = validate_schema(@value, @schema)
     raise err if err
 
@@ -125,6 +131,15 @@ class OpenAPIParser::SchemaValidator
   # @param [OpenAPIParser::Schemas::Schema] schema
   def validate_integer(value, schema)
     integer_validator.coerce_and_validate(value, schema)
+  end
+
+  # Validate a value other than nil by a schema that has one type and no composition keyword.
+  # @param [Object] value
+  # @param [OpenAPIParser::Schemas::Schema] schema
+  # @param [String] type
+  # @return [Array] coerced value and error
+  def validate_type(value, schema, type)
+    validator_for_type(type).coerce_and_validate(value, schema)
   end
 
   # @param [Object] value

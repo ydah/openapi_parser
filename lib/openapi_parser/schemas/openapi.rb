@@ -12,6 +12,7 @@ module OpenAPIParser::Schemas
       @referrer = referrer
       super('#', nil, self, raw_schema)
       @find_object_cache = {}
+      @compiled_schemas = [true, false].to_h { |coerce| [coerce, OpenAPIParser::SchemaValidator::CompiledSchemas.new(coerce)] }
       @path_item_finder = OpenAPIParser::PathItemFinder.new(paths) if paths # invalid definition
       @uri = uri
       @schema_registry = schema_registry
@@ -102,6 +103,12 @@ module OpenAPIParser::Schemas
       return nil unless @path_item_finder
 
       OpenAPIParser::RequestOperation.create(http_method, request_path, @path_item_finder, @config)
+    end
+
+    # @param [Boolean, nil] coerce_value
+    # @return [OpenAPIParser::SchemaValidator::CompiledSchemas]
+    def compiled_schemas(coerce_value)
+      @compiled_schemas[coerce_value ? true : false]
     end
 
     # load another schema with shared config and schema_registry

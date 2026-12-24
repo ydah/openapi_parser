@@ -36,22 +36,13 @@ class OpenAPIParser::SchemaValidator
         return [nil, err] if err
       end
 
-      # The checks below only check a value that has one of their formats.
-      return [value, nil] unless schema.format
-
-      value, err = validate_email_format(value, schema)
-      return [nil, err] if err
-
-      value, err = validate_uuid_format(value, schema)
-      return [nil, err] if err
-
-      value, err = validate_date_format(value, schema)
-      return [nil, err] if err
-
-      value, err = validate_datetime_format(value, schema)
-      return [nil, err] if err
-
-      [value, nil]
+      case schema.format
+      when 'email' then validate_email_format(value, schema)
+      when 'uuid' then validate_uuid_format(value, schema)
+      when 'date' then validate_date_format(value, schema)
+      when 'date-time' then validate_datetime_format(value, schema)
+      else [value, nil]
+      end
     end
 
     private
@@ -73,27 +64,19 @@ class OpenAPIParser::SchemaValidator
       end
 
       def validate_email_format(value, schema)
-        return [value, nil] unless schema.format == 'email'
-
         return [value, nil] if value.match?(URI::MailTo::EMAIL_REGEXP)
 
         return [nil, OpenAPIParser::InvalidEmailFormat.new(value, schema.object_reference)]
       end
 
       def validate_uuid_format(value, schema)
-        return [value, nil] unless schema.format == 'uuid'
-
         return [value, nil] if value.match(/^[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}$/)
 
         return [nil, OpenAPIParser::InvalidUUIDFormat.new(value, schema.object_reference)]
       end
 
       def validate_date_format(value, schema)
-        if @allow_empty_date_and_datetime && value.to_s.empty?
-          return [value, nil] if schema.format == 'date'
-        end
-
-        return [value, nil] unless schema.format == 'date'
+        return [value, nil] if @allow_empty_date_and_datetime && value.empty?
 
         return [nil, OpenAPIParser::InvalidDateFormat.new(value, schema.object_reference)] unless value =~ /^\d{4}-\d{2}-\d{2}$/
 
@@ -113,11 +96,7 @@ class OpenAPIParser::SchemaValidator
       end
 
       def validate_datetime_format(value, schema)
-        if @allow_empty_date_and_datetime && value.to_s.empty?
-          return [value, nil] if schema.format == 'date-time'
-        end
-
-        return [value, nil] unless schema.format == 'date-time'
+        return [value, nil] if @allow_empty_date_and_datetime && value.empty?
 
         begin
           if @datetime_coerce_class.nil?
