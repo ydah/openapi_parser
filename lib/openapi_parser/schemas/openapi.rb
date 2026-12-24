@@ -51,11 +51,14 @@ module OpenAPIParser::Schemas
     # loaded it.
     # @return [Boolean]
     def use_3_1_features?
-      version = openapi_version
-      return version >= Gem::Version.new('3.1') if version
-      return @referrer.use_3_1_features? if openapi.nil? && @referrer
+      return @use_3_1_features if defined?(@use_3_1_features)
 
-      false
+      version = openapi_version
+      @use_3_1_features = if version
+                            version >= Gem::Version.new('3.1')
+                          else
+                            openapi.nil? && @referrer ? @referrer.use_3_1_features? : false
+                          end
     end
 
     # Whether OpenAPI 3.2 runtime behavior applies: the document declares 3.2
@@ -64,12 +67,14 @@ module OpenAPIParser::Schemas
     # @return [Boolean]
     def use_3_2_features?
       return true if @config.allow_3_2_features
+      return @use_3_2_features if defined?(@use_3_2_features)
 
       version = openapi_version
-      return version >= Gem::Version.new('3.2') if version
-      return @referrer.use_3_2_features? if openapi.nil? && @referrer
-
-      false
+      @use_3_2_features = if version
+                            version >= Gem::Version.new('3.2')
+                          else
+                            openapi.nil? && @referrer ? @referrer.use_3_2_features? : false
+                          end
     end
 
     # @!attribute [r] paths
